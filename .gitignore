@@ -7,3 +7,10 @@ __pycache__/
 .preview_*.png
 
 .shot_*.png
+
+.svg_*.png
+.crop_*.png
+.shot_*.png
+.test_*.png
+.workbuddy/
+*.miora

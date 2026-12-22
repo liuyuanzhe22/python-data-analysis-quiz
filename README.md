@@ -34,6 +34,7 @@ streamlit run app.py
 ```
 .
 ├── app.py              # Streamlit 页面、清洗管道与可视化
+├── charts.py           # 轻量 SVG 图表（服务端生成内联 SVG，不依赖前端图表 JS）
 ├── generate_data.py    # 演示数据生成脚本（固定种子）
 ├── data/
 │   ├── courses.csv

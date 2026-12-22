@@ -7,10 +7,12 @@
 """
 from pathlib import Path
 
-import altair as alt
 import numpy as np
 import pandas as pd
 import streamlit as st
+
+import charts
+from charts import CAT as CAT_COLORS, BLUE
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -71,9 +73,8 @@ TOPIC_ADVICE = {
     "视频卡顿 / 技术问题": "排查视频转码与 CDN 加载速度，提供素材打包下载与清晰度切换，修复播放卡顿与下载失败。",
 }
 
-CAT_COLORS = ["#2563eb", "#0891b2", "#7c3aed", "#db2777", "#ea580c", "#16a34a"]
 QUAD_COLORS = {"高销低分": "#dc2626", "高销高分": "#16a34a", "低销低分": "#d97706", "低销高分": "#64748b"}
-BLUE, RED, GREEN, AMBER = "#2563eb", "#dc2626", "#16a34a", "#d97706"
+RED, GREEN, AMBER = "#dc2626", "#16a34a", "#d97706"
 
 
 # ------------------------------------------------------------------ 数据读取与清洗
@@ -164,6 +165,11 @@ def clean_pipeline(orders_raw: pd.DataFrame, courses: pd.DataFrame, reviews: pd.
     return o, r, paid, m, o_steps, r_steps, info
 
 
+def svg_box(svg_str: str):
+    """以内联 SVG 的 HTML 方式渲染图表（st.html 会过滤 <svg>，st.markdown 不会）。"""
+    st.markdown(svg_str, unsafe_allow_html=True)
+
+
 def course_metrics(paid_df: pd.DataFrame, m_df: pd.DataFrame) -> pd.DataFrame:
     """课程粒度指标：销量、销售额、评分与差评率。"""
     g = paid_df.groupby(["课程ID", "课程名", "类别"]).agg(
@@ -237,6 +243,8 @@ with st.sidebar:
     st.caption("演示数据为 2026 秋季学期模拟数据（见 data/ 目录），可上传真实 CSV 复现全部分析。")
 
 cats_sel = sel_cats or cats
+cat_color = {c: CAT_COLORS[i % len(CAT_COLORS)] for i, c in enumerate(cats)}
+mlab = lambda s: s[-2:].lstrip("0") + "月"  # 月份显示为 “9月 / 10月”
 paid = paid_all[paid_all["类别"].isin(cats_sel)].copy()
 m = m_all[m_all["类别"].isin(cats_sel)].copy()
 
@@ -283,49 +291,30 @@ with tabs[0]:
     c_left, c_right = st.columns([1.55, 1])
     with c_left:
         st.markdown("##### 月度销售额趋势（元）")
-        line = alt.Chart(monthly).mark_area(
-            line={"color": BLUE, "strokeWidth": 3},
-            color=alt.Gradient(gradient="linear", stops=[alt.GradientStop(color="#93c5fd", offset=0), alt.GradientStop(color="#eff6ff", offset=1)],
-                               x1=1, x2=1, y1=1, y2=0),
-        ).encode(
-            x=alt.X("月份:N", sort=None, axis=alt.Axis(title=None, labelAngle=0)),
-            y=alt.Y("销售额:Q", title=None, axis=alt.Axis(format="~s")),
-            tooltip=[alt.Tooltip("月份:N"), alt.Tooltip("销售额:Q", format=",.0f"), alt.Tooltip("订单数:Q")],
-        )
-        pts = alt.Chart(monthly).mark_circle(size=70, color=BLUE, filled=True).encode(x="月份:N", y="销售额:Q")
-        txt = alt.Chart(monthly).mark_text(dy=-12, color="#1e3a8a", fontWeight="bold").encode(x="月份:N", y="销售额:Q", text=alt.Text("销售额:Q", format=",.0f"))
-        st.altair_chart((line + pts + txt).properties(height=240), width="stretch")
+        svg_box(charts.area_line([mlab(x) for x in monthly["月份"]], [float(v) for v in monthly["销售额"]], height=250, w=680))
     with c_right:
         st.markdown("##### 各类别销售额（元）")
-        bar = alt.Chart(cat_sales).mark_bar(cornerRadiusEnd=5).encode(
-            y=alt.Y("类别:N", sort="-x", axis=alt.Axis(title=None)),
-            x=alt.X("销售额:Q", axis=alt.Axis(title=None, format="~s")),
-            color=alt.Color("类别:N", scale=alt.Scale(range=CAT_COLORS), legend=None),
-            tooltip=[alt.Tooltip("类别:N"), alt.Tooltip("销售额:Q", format=",.0f"), alt.Tooltip("订单数:Q", title="订单数")],
-        )
-        btxt = alt.Chart(cat_sales).mark_text(align="left", dx=5, color="#334155").encode(y=alt.Y("类别:N", sort="-x"), x="销售额:Q", text=alt.Text("销售额:Q", format=",.0f"))
-        st.altair_chart((bar + btxt).properties(height=240), width="stretch")
+        cs_sorted = cat_sales.sort_values("销售额", ascending=False)
+        svg_box(charts.hbar(
+            [{"label": r["类别"], "value": float(r["销售额"]), "color": cat_color.get(r["类别"], BLUE)}
+             for _, r in cs_sorted.iterrows()],
+            height=250, label_w=96, pad_r=58, w=440,
+        ))
 
     c1, c2 = st.columns([1.25, 1])
     with c1:
         st.markdown("##### 热销课程 Top 10（有效订单数）")
         top10 = cm.sort_values("销量", ascending=False).head(10)
-        tb = alt.Chart(top10).mark_bar(cornerRadiusEnd=5, color=BLUE).encode(
-            y=alt.Y("课程名:N", sort="-x", axis=alt.Axis(title=None, labelLimit=210)),
-            x=alt.X("销量:Q", axis=alt.Axis(title="有效订单数")),
-            tooltip=["课程名", "类别", "销量", alt.Tooltip("销售额:Q", format=",.0f"), alt.Tooltip("平均评分:Q", format=".2f")],
-        )
-        tt = alt.Chart(top10).mark_text(align="left", dx=5, color="#334155").encode(y=alt.Y("课程名:N", sort="-x"), x="销量:Q", text="销量:Q")
-        st.altair_chart((tb + tt).properties(height=320), width="stretch")
+        svg_box(charts.hbar(
+            [{"label": r["课程名"], "value": float(r["销量"]), "color": BLUE} for _, r in top10.iterrows()],
+            height=320, label_w=180, max_label=13, w=610,
+        ))
     with c2:
         st.markdown("##### 月度订单量（单）")
-        ob = alt.Chart(monthly).mark_bar(size=46, color="#38bdf8", cornerRadiusTopLeft=5, cornerRadiusTopRight=5).encode(
-            x=alt.X("月份:N", sort=None, axis=alt.Axis(title=None, labelAngle=0)),
-            y=alt.Y("订单数:Q", axis=alt.Axis(title="有效订单数")),
-            tooltip=[alt.Tooltip("月份:N"), alt.Tooltip("订单数:Q")],
-        )
-        ot = alt.Chart(monthly).mark_text(dy=-8, color="#0c4a6e", fontWeight="bold").encode(x=alt.X("月份:N", sort=None), y="订单数:Q", text="订单数:Q")
-        st.altair_chart((ob + ot).properties(height=320), width="stretch")
+        svg_box(charts.vbar(
+            [mlab(x) for x in monthly["月份"]], [int(v) for v in monthly["订单数"]],
+            colors=["#38bdf8"] * len(monthly), height=320, value_fmt="{:,.0f}", max_label=6, w=470,
+        ))
 
     st.markdown(
         f'<div class="insight">💡 <b>一句话总览</b>：本学期有效订单 {n_paid:,} 单、销售额 ¥{gmv:,.0f}、'
@@ -351,28 +340,28 @@ with tabs[1]:
         "清洗后": [0, 0, 0, 0, 0, 0, 0],
     })
     st.markdown("##### 清洗前后问题数量对比")
-    melt = before_after.melt("问题类型", var_name="阶段", value_name="数量")
-    ch = alt.Chart(melt).mark_bar().encode(
-        x=alt.X("数量:Q", axis=alt.Axis(title="记录数")),
-        y=alt.Y("问题类型:N", sort="-x", axis=alt.Axis(title=None)),
-        color=alt.Color("阶段:N", scale=alt.Scale(domain=["清洗前", "清洗后"], range=["#f97316", "#22c55e"]), legend=alt.Legend(orient="top", title=None)),
-        tooltip=["问题类型", "阶段", "数量"],
-        xOffset="阶段:N",
-    ).properties(height=250)
-    text_layer = alt.Chart(melt).mark_text(dx=6, align="left").encode(
-        x="数量:Q", y=alt.Y("问题类型:N", sort="-x"), detail="阶段:N", text="数量:Q"
-    )
-    st.altair_chart(ch + text_layer, width="stretch")
+    svg_box(charts.grouped_hbar(
+        before_after["问题类型"].tolist(),
+        [("清洗前", [int(v) for v in before_after["清洗前"]], "#f97316"),
+         ("清洗后", [int(v) for v in before_after["清洗后"]], "#22c55e")],
+        height=270, max_label=12, label_w=150, w=1120,
+    ))
+
+    log_cfg = {
+        "步骤": st.column_config.TextColumn(width="medium"),
+        "处理内容": st.column_config.TextColumn(width="large"),
+        "影响行数": st.column_config.NumberColumn(width="small"),
+    }
+    st.markdown("##### 清洗步骤日志（订单表）")
+    st.dataframe(pd.DataFrame(o_steps, columns=["步骤", "处理内容", "影响行数"]), hide_index=True, width="stretch", column_config=log_cfg)
+    st.markdown("##### 清洗步骤日志（评价表）")
+    st.dataframe(pd.DataFrame(r_steps, columns=["步骤", "处理内容", "影响行数"]), hide_index=True, width="stretch", column_config=log_cfg)
 
     left, right = st.columns(2)
     with left:
-        st.markdown("##### 清洗步骤日志（订单表）")
-        st.dataframe(pd.DataFrame(o_steps, columns=["步骤", "处理内容", "影响行数"]), hide_index=True, width="stretch")
-        st.markdown("##### 清洗步骤日志（评价表）")
-        st.dataframe(pd.DataFrame(r_steps, columns=["步骤", "处理内容", "影响行数"]), hide_index=True, width="stretch")
-    with right:
         st.markdown("##### 原始订单数据 orders_raw（前 8 行）")
         st.dataframe(orders_raw.head(8), hide_index=True, width="stretch", height=180)
+    with right:
         st.markdown("##### 清洗后订单宽表（前 8 行）")
         st.dataframe(o_clean.head(8), hide_index=True, width="stretch", height=180)
 
@@ -397,13 +386,10 @@ with tabs[2]:
     with l:
         st.markdown("##### 各课程销量 Top 12")
         top12 = cm.sort_values("销量", ascending=False).head(12)[["课程名", "类别", "销量", "销售额"]]
-        b1 = alt.Chart(top12).mark_bar(cornerRadiusEnd=5, color=BLUE).encode(
-            y=alt.Y("课程名:N", sort="-x", axis=alt.Axis(title=None, labelLimit=220)),
-            x=alt.X("销量:Q", axis=alt.Axis(title="有效订单数")),
-            tooltip=["课程名", "类别", "销量", alt.Tooltip("销售额:Q", format=",.0f")],
-        )
-        b1t = alt.Chart(top12).mark_text(align="left", dx=5).encode(y=alt.Y("课程名:N", sort="-x"), x="销量:Q", text="销量:Q")
-        st.altair_chart((b1 + b1t).properties(height=360), width="stretch")
+        svg_box(charts.hbar(
+            [{"label": r["课程名"], "value": float(r["销量"]), "color": BLUE} for _, r in top12.iterrows()],
+            height=360, label_w=180, max_label=13, w=640,
+        ))
     with r:
         st.markdown("##### 各类别经营汇总")
         cs = paid.groupby("类别").agg(订单数=("订单号", "nunique"), 销售额=("实付金额", "sum"), 付费用户=("用户ID", "nunique")).reset_index()
@@ -425,27 +411,23 @@ with tabs[2]:
         labels = ["0~99 元", "100~199 元", "200~299 元", "300 元以上"]
         paid["价格带"] = pd.cut(paid["定价"], bins=bins, right=False, labels=labels)
         pb = paid.groupby("价格带", observed=False).agg(订单数=("订单号", "nunique"), 销售额=("实付金额", "sum")).reset_index()
-        pchart = alt.Chart(pb).mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5, color="#0ea5e9").encode(
-            x=alt.X("价格带:N", axis=alt.Axis(title=None, labelAngle=0)),
-            y=alt.Y("销售额:Q", axis=alt.Axis(title="销售额（元）", format="~s")),
-            tooltip=[alt.Tooltip("价格带:N"), alt.Tooltip("订单数:Q"), alt.Tooltip("销售额:Q", format=",.0f")],
-        )
-        ptxt = alt.Chart(pb).mark_text(dy=-8).encode(x="价格带:N", y="销售额:Q", text=alt.Text("销售额:Q", format=",.0f"))
-        st.altair_chart((pchart + ptxt).properties(height=170), width="stretch")
+        svg_box(charts.vbar(
+            [str(x) for x in pb["价格带"]], [float(v) for v in pb["销售额"]],
+            colors=["#0ea5e9"] * len(pb), height=200, max_label=8, w=610,
+        ))
 
     st.markdown("##### 定价 vs 销量：价格越高卖得越少吗？")
     sc = cm.copy()
-    bubble = alt.Chart(sc).mark_circle(opacity=0.82, stroke="white", strokeWidth=1).encode(
-        x=alt.X("定价:Q", title="课程定价（元）", scale=alt.Scale(zero=False)),
-        y=alt.Y("销量:Q", title="有效订单数"),
-        size=alt.Size("销售额:Q", title="销售额", scale=alt.Scale(range=[80, 1600])),
-        color=alt.Color("类别:N", scale=alt.Scale(range=CAT_COLORS), legend=alt.Legend(orient="top", title=None)),
-        tooltip=["课程名", "类别", "定价", "销量", alt.Tooltip("销售额:Q", format=",.0f"), alt.Tooltip("平均评分:Q", format=".2f")],
-    )
-    lab = alt.Chart(sc[sc["销量"] >= sc["销量"].quantile(0.72)]).mark_text(dy=-14, fontSize=11, color="#334155").encode(
-        x="定价:Q", y="销量:Q", text="课程名:N"
-    )
-    st.altair_chart((bubble + lab).properties(height=340), width="stretch")
+    pts = [{"x": float(r["定价"]), "y": float(r["销量"]), "size": float(r["销售额"]), "color": cat_color.get(r["类别"], BLUE),
+            "tip": f"{r['课程名']}（{r['类别']}）定价 ¥{r['定价']:.0f} · 销量 {int(r['销量'])} 单 · 销售额 ¥{r['销售额']:,.0f} · 均分 {r['平均评分']:.2f}"}
+           for _, r in sc.iterrows()]
+    hi = sc[sc["销量"] >= sc["销量"].quantile(0.72)]
+    svg_box(charts.scatter(
+        pts, height=360, x_title="课程定价（元）", y_title="有效订单数",
+        x_fmt="¥{:.0f}", y_fmt="{:,.0f}", r_range=(6, 20), w=1120,
+        legend=[(c, cat_color[c]) for c in cats if c in set(sc["类别"])],
+        label_points=[{"x": float(r["定价"]), "y": float(r["销量"]), "text": r["课程名"]} for _, r in hi.iterrows()],
+    ))
     st.caption("读图：高销量课程集中在 79~199 元中低价位；定价 299 元以上的 AI 类课程销量偏低，但客单价更高。")
 
 # ================================================================== 4 满意度分析
@@ -456,64 +438,48 @@ with tabs[3]:
     with l:
         st.markdown("##### 评分分布（1~5 星）")
         dist = reviewed.groupby("评分").size().reindex([1, 2, 3, 4, 5], fill_value=0).reset_index(name="数量")
-        dist["类别"] = np.where(dist["评分"] <= 3, "不满意（≤3 星）", "满意（4~5 星）")
-        dc = alt.Chart(dist).mark_bar(cornerRadiusTopLeft=5, cornerRadiusTopRight=5).encode(
-            x=alt.X("评分:O", axis=alt.Axis(title="评分（星）", labelAngle=0)),
-            y=alt.Y("数量:Q", axis=alt.Axis(title="评价条数")),
-            color=alt.Color("类别:N", scale=alt.Scale(domain=["满意（4~5 星）", "不满意（≤3 星）"], range=[BLUE, RED]), legend=alt.Legend(orient="top", title=None)),
-            tooltip=[alt.Tooltip("评分:O"), alt.Tooltip("数量:Q")],
-        )
-        dt = alt.Chart(dist).mark_text(dy=-8, fontWeight="bold").encode(x="评分:O", y="数量:Q", text="数量:Q")
-        st.altair_chart((dc + dt).properties(height=280), width="stretch")
+        svg_box(charts.vbar(
+            [f"{int(x)} 星" for x in dist["评分"]], [int(v) for v in dist["数量"]],
+            colors=[RED if int(x) <= 3 else BLUE for x in dist["评分"]], height=290, max_label=4, w=470,
+        ))
     with r:
         st.markdown("##### 各课程平均评分 vs 评价数（气泡=销量）")
         sc2 = cm[cm["评价数"] >= 5].copy()
-        scatter = alt.Chart(sc2).mark_circle(opacity=0.85, stroke="white").encode(
-            x=alt.X("评价数:Q", title="评价条数"),
-            y=alt.Y("平均评分:Q", title="平均评分（星）", scale=alt.Scale(domain=[2.5, 5.0])),
-            size=alt.Size("销量:Q", title="销量", scale=alt.Scale(range=[60, 900])),
-            color=alt.Color("类别:N", scale=alt.Scale(range=CAT_COLORS), legend=None),
-            tooltip=["课程名", "类别", "评价数", alt.Tooltip("平均评分:Q", format=".2f"), "销量"],
-        )
-        mean_line = alt.Chart(pd.DataFrame({"y": [4.0]})).mark_rule(color="#94a3b8", strokeDash=[5, 4]).encode(y="y:Q")
-        bad_lab = alt.Chart(sc2[sc2["平均评分"] < 3.5]).mark_text(align="left", dx=10, color=RED, fontWeight="bold").encode(
-            x="评价数:Q", y="平均评分:Q", text="课程名:N"
-        )
-        st.altair_chart((scatter + mean_line + bad_lab).properties(height=280), width="stretch")
+        pts = [{"x": float(r["评价数"]), "y": float(r["平均评分"]), "size": float(r["销量"]), "color": cat_color.get(r["类别"], BLUE),
+                "tip": f"{r['课程名']}（{r['类别']}）评价 {int(r['评价数'])} 条 · 均分 {r['平均评分']:.2f} 星 · 销量 {int(r['销量'])} 单"}
+               for _, r in sc2.iterrows()]
+        svg_box(charts.scatter(
+            pts, height=300, x_title="评价条数", y_title="平均评分（星）", x_fmt="{:,.0f}", y_fmt="{:.1f}",
+            y_domain=(2.5, 5.0), y_rule=4.0, r_range=(6, 19), legend=None, w=620,
+            label_points=[{"x": float(r["评价数"]), "y": float(r["平均评分"]), "text": r["课程名"], "color": RED}
+                          for _, r in sc2[sc2["平均评分"] < 3.5].iterrows()],
+        ))
 
     l2, r2 = st.columns([1.2, 1])
     with l2:
         st.markdown("##### 差评率最高的 10 门课程（评价数 ≥ 10）")
         worst = cm[cm["评价数"] >= 10].sort_values("差评率", ascending=False).head(10)
-        wb = alt.Chart(worst).mark_bar(cornerRadiusEnd=5).encode(
-            y=alt.Y("课程名:N", sort="-x", axis=alt.Axis(title=None, labelLimit=220)),
-            x=alt.X("差评率:Q", axis=alt.Axis(title="差评率（%）")),
-            color=alt.condition(alt.datum["差评率"] >= 40, alt.value(RED), alt.value("#f59e0b")),
-            tooltip=["课程名", alt.Tooltip("差评率:Q", format=".1f"), "评价数", alt.Tooltip("平均评分:Q", format=".2f")],
-        )
-        wbt = alt.Chart(worst).mark_text(align="left", dx=5).encode(y=alt.Y("课程名:N", sort="-x"), x="差评率:Q", text=alt.Text("差评率:Q", format=".1f"))
-        st.altair_chart((wb + wbt).properties(height=300), width="stretch")
+        svg_box(charts.hbar(
+            [{"label": r["课程名"], "value": float(r["差评率"]), "color": RED if r["差评率"] >= 40 else "#f59e0b"}
+             for _, r in worst.iterrows()],
+            height=310, value_fmt="{:,.1f}%", label_w=170, max_label=13, w=600,
+        ))
     with r2:
         st.markdown("##### 月度平均评分趋势")
         mt = reviewed.groupby("月份")["评分"].mean().reset_index()
-        tl = alt.Chart(mt).mark_line(point=alt.OverlayMarkDef(size=70, filled=True), color=BLUE, strokeWidth=3).encode(
-            x=alt.X("月份:N", sort=None, axis=alt.Axis(title=None, labelAngle=0)),
-            y=alt.Y("评分:Q", title="平均评分（星）", scale=alt.Scale(domain=[3.0, 4.6])),
-            tooltip=[alt.Tooltip("月份:N"), alt.Tooltip("评分:Q", format=".2f")],
-        )
-        tlt = alt.Chart(mt).mark_text(dy=-12, fontWeight="bold", color="#1e3a8a").encode(x=alt.X("月份:N", sort=None), y="评分:Q", text=alt.Text("评分:Q", format=".2f"))
-        st.altair_chart((tl + tlt).properties(height=170), width="stretch")
+        y_lo = float(np.floor(max(2.0, mt["评分"].min() - 0.25) * 10) / 10)
+        y_hi = float(np.ceil(min(5.0, mt["评分"].max() + 0.25) * 10) / 10)
+        svg_box(charts.line_chart([mlab(x) for x in mt["月份"]], [float(v) for v in mt["评分"]],
+                                  height=190, y_min=y_lo, y_max=y_hi, w=480))
 
         st.markdown("##### 全部差评（≤3 星）的主题分布")
         neg_all = reviewed[reviewed["评分"] <= 3]["评价文本"].tolist()
-        tc = hit_topics(neg_all).sort_values(ascending=True).reset_index()
+        tc = hit_topics(neg_all).sort_values(ascending=False).reset_index()
         tc.columns = ["主题", "提及次数"]
-        tbar = alt.Chart(tc).mark_bar(cornerRadiusEnd=5, color="#f97316").encode(
-            y=alt.Y("主题:N", sort=None, axis=alt.Axis(title=None, labelLimit=190)),
-            x=alt.X("提及次数:Q", axis=alt.Axis(title="差评中提及次数")),
-            tooltip=["主题", "提及次数"],
-        )
-        st.altair_chart(tbar.properties(height=170), width="stretch")
+        svg_box(charts.hbar(
+            [{"label": r["主题"], "value": int(r["提及次数"]), "color": "#f97316"} for _, r in tc.iterrows()],
+            height=190, label_w=150, max_label=13, w=480,
+        ))
     st.caption("主题统计方式：对评分 ≤3 星评价文本做关键词命中归类（一条评价可命中多个主题），可解释、便于快速定位问题；如需更细语义可换用分词+聚类或大模型标注。")
 
 # ================================================================== 5 高销低分诊断
@@ -538,20 +504,16 @@ with tabs[4]:
     if len(valid) == 0:
         st.info("当前筛选条件下评价数 ≥ 10 的课程不足，无法诊断，请放宽类别筛选。")
     else:
-        quad = alt.Chart(valid).mark_circle(opacity=0.88, stroke="white", strokeWidth=1.2).encode(
-            x=alt.X("销量:Q", title="有效订单数（销量）"),
-            y=alt.Y("平均评分:Q", title="平均评分（星）", scale=alt.Scale(domain=[2.6, 5.0])),
-            size=alt.Size("评价数:Q", title="评价条数", scale=alt.Scale(range=[80, 900])),
-            color=alt.Color("象限:N", scale=alt.Scale(domain=list(QUAD_COLORS.keys()), range=list(QUAD_COLORS.values())),
-                            legend=alt.Legend(orient="top", title=None, direction="horizontal")),
-            tooltip=["课程名", "类别", "销量", "销售额", alt.Tooltip("平均评分:Q", format=".2f"), alt.Tooltip("差评率:Q", format=".1f"), "评价数"],
-        )
-        rule_x = alt.Chart(pd.DataFrame({"m": [med_sales]})).mark_rule(color="#94a3b8", strokeDash=[6, 4], strokeWidth=1.5).encode(x="m:Q")
-        rule_y = alt.Chart(pd.DataFrame({"m": [med_rating]})).mark_rule(color="#94a3b8", strokeDash=[6, 4], strokeWidth=1.5).encode(y="m:Q")
-        q_label = alt.Chart(valid[valid["象限"] == "高销低分"]).mark_text(dy=-16, fontSize=12, fontWeight="bold", color=RED).encode(
-            x="销量:Q", y="平均评分:Q", text="课程名:N"
-        )
-        st.altair_chart((quad + rule_x + rule_y + q_label).properties(height=400), width="stretch")
+        pts = [{"x": float(r["销量"]), "y": float(r["平均评分"]), "size": float(r["评价数"]), "color": QUAD_COLORS[r["象限"]],
+                "tip": f"{r['课程名']}（{r['类别']}）销量 {int(r['销量'])} 单 · 均分 {r['平均评分']:.2f} 星 · 差评率 {r['差评率']:.1f}% · {r['象限']}"}
+               for _, r in valid.iterrows()]
+        svg_box(charts.scatter(
+            pts, height=420, x_title="有效订单数（销量）", y_title="平均评分（星）", x_fmt="{:,.0f}", y_fmt="{:.1f}",
+            y_domain=(2.6, 5.0), r_range=(7, 19), x_rule=med_sales, y_rule=med_rating, w=1120,
+            legend=list(QUAD_COLORS.items()),
+            label_points=[{"x": float(r["销量"]), "y": float(r["平均评分"]), "text": r["课程名"], "color": RED}
+                          for _, r in valid[valid["象限"] == "高销低分"].iterrows()],
+        ))
         st.caption(f"参考线：销量中位数 = {med_sales:.0f} 单，平均评分中位数 = {med_rating:.2f} 星；红色气泡即「高销低分」候选课程（{len(candidates)} 门）。")
 
     if len(valid) and len(candidates) == 0:
@@ -589,15 +551,12 @@ with tabs[4]:
             if len(cc) == 0:
                 st.info("该课程暂无 ≤3 星评价。")
             else:
-                tcount = hit_topics(cc["评价文本"].tolist()).sort_values(ascending=True).reset_index()
+                tcount = hit_topics(cc["评价文本"].tolist()).sort_values(ascending=False).reset_index()
                 tcount.columns = ["主题", "提及次数"]
-                tc_bar = alt.Chart(tcount).mark_bar(cornerRadiusEnd=5, color=RED).encode(
-                    y=alt.Y("主题:N", sort=None, axis=alt.Axis(title=None, labelLimit=190)),
-                    x=alt.X("提及次数:Q", axis=alt.Axis(title="提及次数")),
-                    tooltip=["主题", "提及次数"],
-                )
-                tc_txt = alt.Chart(tcount).mark_text(align="left", dx=5).encode(y=alt.Y("主题:N", sort=None), x="提及次数:Q", text="提及次数:Q")
-                st.altair_chart((tc_bar + tc_txt).properties(height=220), width="stretch")
+                svg_box(charts.hbar(
+                    [{"label": r["主题"], "value": int(r["提及次数"]), "color": RED} for _, r in tcount.iterrows()],
+                    height=230, label_w=150, max_label=13, w=500,
+                ))
         with right:
             st.markdown("**典型差评原文（示例）**")
             if len(cc) == 0:

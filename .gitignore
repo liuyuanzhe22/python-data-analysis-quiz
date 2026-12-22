@@ -5,3 +5,5 @@ __pycache__/
 .venv/
 
 .preview_*.png
+
+.shot_*.png

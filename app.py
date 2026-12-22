@@ -148,7 +148,7 @@ with st.sidebar:
     st.progress(done / total_items, text=f"客观题已作答 {done} / {total_items}")
 
     st.markdown("### 📝 试卷结构")
-    st.caption("单选 10×1 分 ｜ 填空 10×2 分 ｜ 简答 4×5 分\n\n编程 3×10 分 ｜ 设计 1×20 分 ｜ 满分 100 分")
+    st.caption("**单项选择题** 10 题 × 1 分 = 10 分  \n**填空题** 10 题 × 2 分 = 20 分  \n**简答题** 4 题 × 5 分 = 20 分  \n**编程题** 3 题 × 10 分 = 30 分  \n**设计题** 1 题 × 20 分 = 20 分  \n合计 **100 分**")
 
     st.divider()
     if st.button("🚀 交卷并评分", type="primary", width="stretch"):
